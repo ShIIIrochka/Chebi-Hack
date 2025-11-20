@@ -1,0 +1,130 @@
+@startuml C4_Context
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Context.puml
+LAYOUT_WITH_LEGEND()
+
+title Context Diagram – T-Новости
+
+Person(user, "Пользователь", "Читает новости")
+System(frontend, "Frontend", "Веб-клиент на React/Vue")
+System(backend, "T-Новости Backend", "REST API на Litestar")
+
+System_Ext(rss_feeds, "RSS Источники", "dev.to, Cloudflare, Vercel…")
+System_Ext(yandex_oauth, "Yandex OAuth", "Авторизация")
+System_Ext(yandex_gpt, "Yandex GPT", "AI-сводки")
+
+Rel(user, frontend, "Использует", "HTTPS")
+Rel(frontend, backend, "REST API", "HTTPS")
+Rel(backend, rss_feeds, "Читает RSS", "HTTP")
+Rel(backend, yandex_oauth, "OAuth", "HTTPS")
+Rel(backend, yandex_gpt, "Генерирует сводки", "HTTPS")
+
+@enduml
+@startuml C4_Container
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+LAYOUT_WITH_LEGEND()
+
+title Container Diagram – T-Новости Backend
+
+Person(user, "Пользователь")
+System_Ext(frontend, "Frontend")
+System_Ext(rss_feeds, "RSS Источники")
+System_Ext(yandex_oauth, "Yandex OAuth")
+System_Ext(yandex_gpt, "Yandex GPT")
+
+System_Boundary(backend, "T-Новости Backend") {
+    Container(web_app, "Web Application", "Litestar", "HTTP API")
+    Container(rss_indexer, "RSS Indexer", "Python async", "Фоновый процесс")
+    ContainerDb(postgres, "PostgreSQL", "База данных")
+    ContainerDb(opensearch, "OpenSearch", "Поиск/индексация")
+}
+
+Rel(user, frontend, "Использует")
+Rel(frontend, web_app, "REST API", "HTTPS")
+
+Rel(web_app, postgres, "Читает/пишет", "asyncpg")
+Rel(web_app, opensearch, "Поиск/индексация", "OpenSearch API")
+Rel(web_app, yandex_oauth, "OAuth", "HTTPS")
+Rel(web_app, yandex_gpt, "AI-запросы", "HTTPS")
+
+Rel(rss_indexer, rss_feeds, "Читает RSS", "HTTP")
+Rel(rss_indexer, web_app, "Индексирует", "Internal API")
+
+@enduml
+@startuml C4_Component_WebApp
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+LAYOUT_WITH_LEGEND()
+
+title Component Diagram – Web Application
+
+ContainerDb(postgres, "PostgreSQL")
+ContainerDb(opensearch, "OpenSearch")
+System_Ext(yandex_oauth, "Yandex OAuth")
+System_Ext(yandex_gpt, "Yandex GPT")
+
+Container_Boundary(web_app, "Web Application") {
+
+    Component(auth_controller, "AuthController", "Controller", "Авторизация/OAuth")
+    Component(article_controller, "ArticleController", "Controller", "Статьи, поиск")
+    Component(user_controller, "UserController", "Controller", "Профили")
+
+    Component(auth_service, "AuthService", "Service", "Авторизация/JWT")
+    Component(article_service, "ArticleService", "Service", "Работа со статьями")
+    Component(user_service, "UserService", "Service", "Пользователи")
+    Component(oauth_service, "OAuthService", "Service", "OAuth интеграция")
+    Component(summarize_service, "SummarizeService", "Service", "Генерация сводок")
+
+    Component(article_repo, "ArticleRepository", "Repository", "Статьи")
+    Component(user_repo, "UserRepository", "Repository", "Пользователи")
+
+    Component(jwt_provider, "JWTProvider", "Infrastructure", "JWT токены")
+    Component(oauth_provider, "YandexOAuthProvider", "Infrastructure", "OAuth API")
+    Component(llm_service, "YandexGPTService", "Infrastructure", "AI API")
+    Component(auth_guard, "AuthGuard", "Middleware", "JWT защита")
+}
+
+Rel(auth_controller, auth_service, "Использует")
+Rel(auth_controller, oauth_service, "Использует")
+Rel(article_controller, article_service, "Использует")
+Rel(article_controller, summarize_service, "Использует")
+Rel(user_controller, user_service, "Использует")
+
+Rel(auth_service, jwt_provider, "Использует")
+Rel(auth_service, user_repo, "Использует")
+Rel(oauth_service, oauth_provider, "OAuth API")
+Rel(article_service, article_repo, "Использует")
+Rel(user_service, user_repo, "Использует")
+Rel(summarize_service, llm_service, "AI вызовы")
+
+Rel(user_repo, postgres, "SQL")
+Rel(article_repo, postgres, "Метаданные")
+Rel(article_repo, opensearch, "Поиск")
+
+Rel(auth_guard, jwt_provider, "JWT проверка")
+
+@enduml
+@startuml C4_Component_RSSIndexer
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+LAYOUT_WITH_LEGEND()
+
+title Component Diagram – RSS Indexer
+
+System_Ext(rss_feeds, "RSS Источники")
+ContainerDb(opensearch, "OpenSearch")
+ContainerDb(postgres, "PostgreSQL")
+
+Container_Boundary(rss_indexer, "RSS Indexer") {
+    Component(rss_provider, "RSSProvider", "Service", "Цикл опроса RSS")
+    Component(entry_parser, "EntryParser", "Parser", "Парсинг RSS")
+    Component(article_service, "IndexerArticleService", "Service", "Индексирование статей")
+    Component(article_repo, "IndexerArticleRepository", "Repository", "Сохранение статей")
+}
+
+Rel(rss_provider, rss_feeds, "HTTP")
+Rel(rss_provider, entry_parser, "Парсит")
+Rel(rss_provider, article_service, "Передаёт статьи")
+Rel(entry_parser, article_service, "Преобразует")
+Rel(article_service, article_repo, "Сохраняет")
+Rel(article_repo, opensearch, "Индекс")
+Rel(article_repo, postgres, "Метаданные")
+
+@enduml

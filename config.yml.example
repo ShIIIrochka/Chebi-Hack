@@ -1,0 +1,23 @@
+app:
+  debug: true
+  app_domain: 127.0.0.1
+  db_uri: ${DB_URI}
+  opensearch_host: 0.0.0.0
+  opensearch_port: 9200
+  opensearch_username: ${OPENSEARCH_USERNAME}
+  opensearch_password: ${OPENSEARCH_PASSWORD}
+  yandex_api_key: ${YANDEX_API_KEY}
+  yandex_folder_id: ${YANDEX_FOLDER_ID}
+  yandex_api_url: "https://llm.api.cloud.yandex.net/foundationModels/v1/completion"
+
+jam:
+  jwt:
+    alg: HS256
+    secret_key: ${JWT_SECRET_KEY}
+    expire: 36000
+  oauth2:
+    providers:
+      yandex:
+        client_id:
+        client_secret:
+        redirect_url:

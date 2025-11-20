@@ -1,0 +1,123 @@
+stages:
+  - test
+  - build
+  - publish
+  - deploy
+
+variables:
+  IMAGE: $CI_REGISTRY_IMAGE:latest
+  APP_HOST: 0.0.0.0
+  APP_PORT: 8000
+  APP_WORKERS: 4
+  CONFIG_PATH: /app/config.yml
+  CONTAINER_NAME: backend
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+
+# ---------- TEST ----------
+test:
+  stage: test
+  image: python:3.13-slim
+  cache:
+    key: ${CI_COMMIT_REF_SLUG}
+    paths:
+      - .cache/pip
+      - .venv
+  before_script:
+    - python --version
+    - pip install --upgrade pip
+    - pip install uv
+    - uv sync --group test --group dev
+  script:
+    - uv run ruff check src tests
+    - uv run ruff format --check src tests
+    - uv run pytest tests/ -v --tb=short
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH
+  allow_failure: false
+
+dev-build:
+  stage: build
+  image:
+    name: gcr.io/kaniko-project/executor:debug
+    entrypoint: [""]
+  variables:
+    DOCKER_CONFIG: /kaniko/.docker/
+  dependencies:
+    - test
+  script:
+    - mkdir -p /kaniko/.docker
+    - echo "{\"auths\":{\"$CI_REGISTRY\":{\"username\":\"$CI_REGISTRY_USER\",\"password\":\"$CI_REGISTRY_PASSWORD\"}}}" > /kaniko/.docker/config.json
+    - /kaniko/executor --context $CI_PROJECT_DIR --destination $IMAGE --verbosity info
+  rules:
+    - if: $CI_COMMIT_BRANCH == "master"
+
+# ---------- PUBLISH ----------
+dev-publish:
+  stage: publish
+  image:
+    name: gcr.io/kaniko-project/executor:debug
+    entrypoint: [""]
+  variables:
+    DOCKER_CONFIG: /kaniko/.docker/
+  script:
+    - mkdir -p /kaniko/.docker
+    - echo "{\"auths\":{\"$CI_REGISTRY\":{\"username\":\"$CI_REGISTRY_USER\",\"password\":\"$CI_REGISTRY_PASSWORD\"}}}" > /kaniko/.docker/config.json
+    - |
+      /kaniko/executor \
+        --context $CI_PROJECT_DIR \
+        --dockerfile $CI_PROJECT_DIR/Dockerfile \
+        --destination "$CI_REGISTRY_IMAGE:latest" \
+        --destination "$IMAGE" \
+        --verbosity info
+  rules:
+    - if: $CI_COMMIT_BRANCH == "master"
+
+dev-deploy:
+  stage: deploy
+  before_script:
+    - apk add --no-cache openssh
+    - mkdir -p ~/.ssh
+    - echo "$ENV_PRIVATE_KEY_BASE64" | base64 -d > ~/.ssh/id_rsa
+    - chmod 600 ~/.ssh/id_rsa
+    - echo "SSH_HOST = $ENV_SSH_HOST"
+    - nc -zv $ENV_SSH_HOST 22 || echo "Port 22 closed"
+    - ssh-keyscan $ENV_SSH_HOST >> ~/.ssh/known_hosts
+  script:
+    - scp "$CONFIG" $ENV_SSH_USER@$ENV_SSH_HOST:/tmp/config.yml
+    - |
+      ssh -o StrictHostKeyChecking=no $ENV_SSH_USER@$ENV_SSH_HOST "
+        echo '$CI_REGISTRY_PASSWORD' | docker login '$CI_REGISTRY' -u '$CI_REGISTRY_USER' --password-stdin
+        docker pull $IMAGE
+        docker stop $CONTAINER_NAME || true
+        docker rm $CONTAINER_NAME || true
+        docker run -d \
+          --network backend-network \
+          --name=$CONTAINER_NAME \
+          --restart unless-stopped \
+          -e CONFIG_PATH=$CONFIG_PATH \
+          -e APP_PORT=$APP_PORT \
+          -e APP_HOST=$APP_HOST \
+          -e APP_WORKERS=$APP_WORKERS \
+          -e JWT_SECRET_KEY='$JWT_SECRET_KEY' \
+          -e DB_URI='$DB_URI' \
+          -e OAUTH_CLIENT_ID='$OAUTH_CLIENT_ID' \
+          -e OAUTH_CLIENT_SECRET='$OAUTH_CLIENT_SECRET' \
+          -v /tmp/config.yml:$CONFIG_PATH:ro \
+          -p $APP_PORT:$APP_PORT \
+          $IMAGE
+      "
+    - |
+      ssh -o StrictHostKeyChecking=no $ENV_SSH_USER@$ENV_SSH_HOST "
+        sleep 5
+        if docker ps | grep -q $CONTAINER_NAME; then
+          echo 'Container started successfully'
+          docker logs $CONTAINER_NAME --tail 50
+        else
+          echo 'Container failed to start'
+          docker logs $CONTAINER_NAME --tail 50 || true
+          exit 1
+        fi
+      "
+  rules:
+    - if: $CI_COMMIT_BRANCH == "master"
